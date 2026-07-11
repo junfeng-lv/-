@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#1a1a2e">
+    <meta name="description" content="小球跳跃音符游戏 - 简约清新风格的音乐节奏游戏">
+    <title>小球跳跃 - 音符游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            overflow: hidden;
+            touch-action: none;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+        #ui {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 15px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none;
+            z-index: 100;
+        }
+        #score, #lives, #combo {
+            color: white;
+            font-size: 18px;
+            font-weight: 600;
+            text-shadow: 0 2px 10px rgba(0,0,0,0.5);
+        }
+        #lives { color: #ff6b6b; }
+        #combo { color: #ffd93d; font-size: 14px; }
+        #startScreen, #gameOverScreen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(26, 26, 46, 0.95);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 200;
+        }
+        .hidden { display: none !important; }
+        h1 {
+            color: white;
+            font-size: 36px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        .subtitle {
+            color: rgba(255,255,255,0.7);
+            font-size: 16px;
+            margin-bottom: 40px;
+            text-align: center;
+        }
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 15px 50px;
+            font-size: 18px;
+            border-radius: 30px;
+            cursor: pointer;
+            pointer-events: auto;
+            box-shadow: 0 10px 30px rgba(102, 126, 234, 0.4);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 15px 40px rgba(102, 126, 234, 0.6);
+        }
+        #finalScore {
+            font-size: 48px;
+            color: #ffd93d;
+            margin: 20px 0;
+        }
+        #soundBtn {
+            position: fixed;
+            top: 15px;
+            right: 20px;
+            background: rgba(255,255,255,0.2);
+            border: none;
+            color: white;
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            cursor: pointer;
+            font-size: 20px;
+            pointer-events: auto;
+            z-index: 150;
+        }
+        #instructions {
+            color: rgba(255,255,255,0.6);
+            font-size: 14px;
+            margin-top: 30px;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="game"></canvas>
+    
+    <div id="ui">
+        <div id="score">得分: 0</div>
+        <div id="combo"></div>
+        <div id="lives">❤❤❤</div>
+    </div>
+    
+    <button id="soundBtn">🔊</button>
+    
+    <div id="startScreen">
+        <h1>🎵 小球跳跃</h1>
+        <p class="subtitle">点击屏幕控制小球<br>让小球落在音阶上得分</p>
+        <button id="startBtn">开始游戏</button>
+        <p id="instructions">🎮 点击位置决定弹跳方向<br>🎯 落在音阶上获得连击加分</p>
+    </div>
+    
+    <div id="gameOverScreen" class="hidden">
+        <h1>游戏结束</h1>
+        <div id="finalScore">0</div>
+        <p class="subtitle">最终得分</p>
+        <button id="restartBtn">再来一次</button>
+    </div>
+
+    <script>
+    (function() {
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const livesEl = document.getElementById('lives');
+        const comboEl = document.getElementById('combo');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const soundBtn = document.getElementById('soundBtn');
+        
+        let width, height;
+        let ball, platforms, particles, trails;
+        let score, lives, combo, gameRunning, soundEnabled;
+        let touchPos = null;
+        let lastTime = 0;
+        let audioCtx = null;
+        
+        const NOTES = ['C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5'];
+        const NOTE_COLORS = ['#ff6b6b', '#ffa502', '#ffd93d', '#7bed9f', '#70a1ff', '#5352ed', '#a55eea', '#ff6b81'];
+        
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+        
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+        
+        function playTone(freq, duration = 0.15, type = 'sine') {
+            if (!soundEnabled || !audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+        
+        function playJumpSound() {
+            playTone(400, 0.1);
+            setTimeout(() => playTone(600, 0.1), 50);
+        }
+        
+        function playNoteSound(index) {
+            const freqs = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25];
+            freqs[index % freqs.length] * (index > 7 ? 2 : 1);
+            playTone(freqs[index % freqs.length], 0.3, 'triangle');
+            setTimeout(() => playTone(freqs[index % freqs.length] * 1.5, 0.2, 'sine'), 100);
+        }
+        
+        function playBounceSound() {
+            playTone(200, 0.05, 'square');
+        }
+        
+        function playGameOverSound() {
+            playTone(400, 0.3);
+            setTimeout(() => playTone(300, 0.3), 200);
+            setTimeout(() => playTone(200, 0.5), 400);
+        }
+        
+        function initGame() {
+            score = 0;
+            lives = 3;
+            combo = 0;
+            gameRunning = true;
+            touchPos = null;
+            
+            ball = {
+                x: width / 2,
+                y: height * 0.3,
+                vx: 0,
+                vy: 0,
+                radius: Math.min(width, height) * 0.04,
+                color: '#667eea'
+            };
+            
+            platforms = [];
+            particles = [];
+            trails = [];
+            
+            for (let i = 0; i < 8; i++) {
+                createPlatform(height * 0.3 + i * (height * 0.08), i);
+            }
+            
+            updateUI();
+        }
+        
+        function createPlatform(y, index) {
+            const platformWidth = Math.min(120, width * 0.25);
+            const x = Math.random() * (width - platformWidth);
+            
+            platforms.push({
+                x: x,
+                y: y,
+                width: platformWidth,
+                height: 12,
+                noteIndex: index % 8,
+                speed: (Math.random() - 0.5) * 2,
+                color: NOTE_COLORS[index % 8],
+                glow: 0
+            });
+        }
+        
+        function createParticles(x, y, color, count = 10) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 5 + 2;
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1,
+                    color: color,
+                    size: Math.random() * 4 + 2
+                });
+            }
+        }
+        
+        function createTrail(x, y, color) {
+            trails.push({
+                x: x,
+                y: y,
+                life: 1,
+                color: color,
+                size: ball.radius * 0.8
+            });
+        }
+        
+        function handleInput(clientX, clientY) {
+            if (!gameRunning) return;
+            
+            const dx = clientX - ball.x;
+            const dy = clientY - ball.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            
+            const force = Math.min(dist * 0.08, 25);
+            ball.vx = (dx / dist) * force;
+            ball.vy = (dy / dist) * force;
+            
+            createParticles(ball.x, ball.y, '#667eea', 5);
+            playJumpSound();
+        }
+        
+        function update(dt) {
+            if (!gameRunning) return;
+            
+            // Apply gravity
+            ball.vy += 0.5;
+            
+            // Apply velocity
+            ball.x += ball.vx;
+            ball.y += ball.vy;
+            
+            // Air resistance
+            ball.vx *= 0.99;
+            
+            // Wall collision
+            if (ball.x - ball.radius < 0) {
+                ball.x = ball.radius;
+                ball.vx *= -0.7;
+                playBounceSound();
+            }
+            if (ball.x + ball.radius > width) {
+                ball.x = width - ball.radius;
+                ball.vx *= -0.7;
+                playBounceSound();
+            }
+            if (ball.y - ball.radius < 0) {
+                ball.y = ball.radius;
+                ball.vy *= -0.7;
+                playBounceSound();
+            }
+            
+            // Trail effect
+            if (Math.abs(ball.vx) > 1 || Math.abs(ball.vy) > 1) {
+                createTrail(ball.x, ball.y, ball.color);
+            }
+            
+            // Platform collision
+            for (let p of platforms) {
+                if (ball.vy > 0 &&
+                    ball.y + ball.radius > p.y &&
+                    ball.y + ball.radius < p.y + p.height + ball.vy &&
+                    ball.x > p.x - ball.radius &&
+                    ball.x < p.x + p.width + ball.radius) {
+                    
+                    ball.y = p.y - ball.radius;
+                    ball.vy = -ball.vy * 0.8;
+                    ball.vx += p.speed * 0.3;
+                    
+                    combo++;
+                    const points = 10 + Math.min(combo, 10) * 5;
+                    score += points;
+                    
+                    createParticles(ball.x, p.y, p.color, 15);
+                    playNoteSound(p.noteIndex);
+                    
+                    p.glow = 1;
+                    p.y = -50;
+                    
+                    updateUI();
+                }
+                
+                p.glow *= 0.95;
+            }
+            
+            // Move platforms
+            for (let p of platforms) {
+                p.x += p.speed;
+                if (p.x < 0 || p.x + p.width > width) {
+                    p.speed *= -1;
+                }
+                
+                // Recycle platforms
+                if (p.y > height + 50) {
+                    const maxY = Math.max(...platforms.map(pl => pl.y));
+                    p.y = maxY - height * 0.08;
+                    p.x = Math.random() * (width - p.width);
+                    p.noteIndex = Math.floor(Math.random() * 8);
+                    p.color = NOTE_COLORS[p.noteIndex];
+                }
+            }
+            
+            // Update particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.1;
+                p.life -= 0.02;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+            
+            // Update trails
+            for (let i = trails.length - 1; i >= 0; i--) {
+                trails[i].life -= 0.05;
+                if (trails[i].life <= 0) trails.splice(i, 1);
+            }
+            
+            // Bottom boundary
+            if (ball.y - ball.radius > height) {
+                lives--;
+                combo = 0;
+                
+                if (lives <= 0) {
+                    gameOver();
+                } else {
+                    ball.x = width / 2;
+                    ball.y = height * 0.3;
+                    ball.vx = 0;
+                    ball.vy = 0;
+                    updateUI();
+                }
+            }
+        }
+        
+        function updateUI() {
+            scoreEl.textContent = '得分: ' + score;
+            livesEl.textContent = '❤'.repeat(lives);
+            comboEl.textContent = combo > 1 ? '🔥 ' + combo + '连击' : '';
+        }
+        
+        function gameOver() {
+            gameRunning = false;
+            playGameOverSound();
+            finalScoreEl.textContent = score;
+            gameOverScreen.classList.remove('hidden');
+        }
+        
+        function draw() {
+            // Background
+            const gradient = ctx.createLinearGradient(0, 0, 0, height);
+            gradient.addColorStop(0, '#1a1a2e');
+            gradient.addColorStop(1, '#16213e');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, width, height);
+            
+            // Trails
+            for (let t of trails) {
+                ctx.beginPath();
+                ctx.arc(t.x, t.y, t.size * t.life, 0, Math.PI * 2);
+                ctx.fillStyle = t.color + Math.floor(t.life * 50).toString(16).padStart(2, '0');
+                ctx.fill();
+            }
+            
+            // Platforms
+            for (let p of platforms) {
+                ctx.save();
+                
+                // Glow
+                if (p.glow > 0.1) {
+                    ctx.shadowColor = p.color;
+                    ctx.shadowBlur = 20 * p.glow;
+                }
+                
+                // Platform body
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.roundRect(p.x, p.y, p.width, p.height, 6);
+                ctx.fill();
+                
+                // Note label
+                ctx.fillStyle = 'white';
+                ctx.font = 'bold 10px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(NOTES[p.noteIndex], p.x + p.width / 2, p.y + p.height - 2);
+                
+                ctx.restore();
+            }
+            
+            // Particles
+            for (let p of particles) {
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+                ctx.fillStyle = p.color + Math.floor(p.life * 255).toString(16).padStart(2, '0');
+                ctx.fill();
+            }
+            
+            // Ball
+            ctx.save();
+            ctx.shadowColor = ball.color;
+            ctx.shadowBlur = 20;
+            
+            const ballGradient = ctx.createRadialGradient(
+                ball.x - ball.radius * 0.3, ball.y - ball.radius * 0.3, 0,
+                ball.x, ball.y, ball.radius
+            );
+            ballGradient.addColorStop(0, '#a8c0ff');
+            ballGradient.addColorStop(1, ball.color);
+            
+            ctx.beginPath();
+            ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+            ctx.fillStyle = ballGradient;
+            ctx.fill();
+            ctx.restore();
+            
+            // Direction indicator
+            if (touchPos && gameRunning) {
+                ctx.save();
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(ball.x, ball.y);
+                ctx.lineTo(touchPos.x, touchPos.y);
+                ctx.stroke();
+                
+                ctx.beginPath();
+                ctx.arc(touchPos.x, touchPos.y, 15, 0, Math.PI * 2);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+        
+        function gameLoop(time = 0) {
+            const dt = Math.min((time - lastTime) / 1000, 0.1);
+            lastTime = time;
+            
+            update(dt);
+            draw();
+            
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Event listeners
+        window.addEventListener('resize', resize);
+        
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            touchPos = { x: touch.clientX, y: touch.clientY };
+            handleInput(touch.clientX, touch.clientY);
+        });
+        
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            touchPos = { x: touch.clientX, y: touch.clientY };
+        });
+        
+        canvas.addEventListener('touchend', () => {
+            touchPos = null;
+        });
+        
+        canvas.addEventListener('mousedown', (e) => {
+            touchPos = { x: e.clientX, y: e.clientY };
+            handleInput(e.clientX, e.clientY);
+        });
+        
+        canvas.addEventListener('mousemove', (e) => {
+            if (e.buttons === 1) {
+                touchPos = { x: e.clientX, y: e.clientY };
+            }
+        });
+        
+        canvas.addEventListener('mouseup', () => {
+            touchPos = null;
+        });
+        
+        soundBtn.addEventListener('click', () => {
+            soundEnabled = !soundEnabled;
+            soundBtn.textContent = soundEnabled ? '🔊' : '🔇';
+            if (soundEnabled) initAudio();
+        });
+        
+        document.getElementById('startBtn').addEventListener('click', () => {
+            initAudio();
+            startScreen.classList.add('hidden');
+            initGame();
+        });
+        
+        document.getElementById('restartBtn').addEventListener('click', () => {
+            gameOverScreen.classList.add('hidden');
+            initGame();
+        });
+        
+        // Initialize
+        soundEnabled = true;
+        resize();
+        gameLoop();
+    })();
+    </script>
+</body>
+</html>
